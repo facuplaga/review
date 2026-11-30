@@ -144,6 +144,10 @@
         <span class="muted small">Dejalo apagado si el postproductor alinea el .srt con el inicio del clip</span>
       </div>
     </div>
+    <div class="set-row">
+      <span>Tu nombre y la guía</span>
+      <button class="btn btn-soft" id="guide-btn" type="button">Ver guía</button>
+    </div>
     <div class="set-row set-danger">
       <span>Markers de este video</span>
       <button class="btn btn-soft danger" id="clear-btn" type="button">Borrar todos</button>
@@ -167,6 +171,10 @@
           <div class="fill" id="fill"></div>
           <div class="ticks" id="ticks"></div>
           <div class="knob" id="knob"></div>
+          <div class="tip" id="tip" hidden aria-hidden="true">
+            <div class="tip-img"><img id="tip-img" alt=""><span id="tip-wait">Generando imagen…</span></div>
+            <div class="tip-body"><span class="tip-top"><span class="dot" id="tip-dot"></span><span id="tip-tc"></span><span id="tip-cat" class="muted"></span><span id="tip-done" class="tip-done" hidden>Hecho</span></span><span id="tip-note" class="tip-note"></span></div>
+          </div>
         </div>
         <div class="transport-row">
           <span class="tc" id="tc-now">00:00:00:00</span>
@@ -220,6 +228,7 @@
     <aside class="side" id="side" aria-label="Markers">
       <div class="side-head">
         <h2>Markers <span class="count" id="count">0</span></h2>
+        <span class="done-count" id="done-count" hidden></span>
         <button class="link-btn" id="hide-list" type="button">Ocultar</button>
       </div>
       <div class="card list" id="marker-list" role="list"></div>
@@ -235,6 +244,7 @@
           <dt>← →</dt><dd>Cuadro a cuadro (Shift: 5 s)</dd>
           <dt>↑ ↓</dt><dd>Marker anterior / siguiente</dd>
           <dt>H</dt><dd>Ocultar / mostrar markers</dd>
+          <dt>D</dt><dd>Marcar como hecho / pendiente</dd>
           <dt>⌘Z / Ctrl+Z</dt><dd>Deshacer</dd>
           <dt>Borrar</dt><dd>Eliminar marker elegido</dd>
         </dl>
@@ -246,6 +256,25 @@
     <span class="grad-dot" aria-hidden="true"></span><span id="show-list-text">0 markers · Mostrar</span>
   </button>
 </section>
+
+<!-- ============ BIENVENIDA ============ -->
+<div class="sheet-backdrop" id="welcome" hidden>
+  <form class="sheet card welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title" id="welcome-form" novalidate>
+    <span class="brand">review</span>
+    <h2 id="welcome-title">Antes de empezar</h2>
+    <ol class="guide">
+      <li><span class="g-ico g1" aria-hidden="true">1</span><span><strong>Mirá el video y tocá un color</strong><span>Cada color deja una marca en ese cuadro, sin pausar.</span></span></li>
+      <li><span class="g-ico g2" aria-hidden="true">2</span><span><strong>Escribí o dictá la nota</strong><span>Es opcional: la marca ya queda guardada.</span></span></li>
+      <li><span class="g-ico g3" aria-hidden="true">3</span><span><strong>Tocá “Enviar al editor”</strong><span>Le mandás un link con todas tus notas.</span></span></li>
+    </ol>
+    <label class="who" for="welcome-name">
+      <span>Tu nombre</span>
+      <input id="welcome-name" type="text" autocomplete="name" maxlength="60" placeholder="Ej: Juan · cliente">
+    </label>
+    <p class="sheet-foot">Aparece en cada nota, así el editor sabe quién la hizo.</p>
+    <button class="btn btn-grad btn-lg" type="submit" id="welcome-go">Empezar</button>
+  </form>
+</div>
 
 <!-- ============ ENVIAR AL EDITOR ============ -->
 <div class="sheet-backdrop" id="send" hidden>

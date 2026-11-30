@@ -257,6 +257,12 @@
     playerMsg.hidden = true;
     video.playbackRate = 1;
     setSpeedUI(1);
+    cur.src = info.src;
+    stillQueue = [];
+    dropHelper();
+    hideTip();
+    if (info.source === 'drive') video.crossOrigin = 'anonymous';
+    else video.removeAttribute('crossorigin');
     video.src = info.src;
     video.load();
     $('#video-name').textContent = cur.name;
@@ -280,6 +286,8 @@
       $('#incoming').hidden = true;
       applyImport(data);
     }
+    loadStills();
+    maybeWelcome();
     fpsDetectArmed = !cur.fpsManual;
   }
 
@@ -293,6 +301,9 @@
     cur = null;
     selectedId = null;
     lastImport = null;
+    stillQueue = [];
+    dropHelper();
+    hideTip();
     closeSend();
     closeReport();
     review.hidden = true;
@@ -354,6 +365,7 @@
     persist();
     renderAll();
     flashCat(catId);
+    captureNow(m);
     toast(`${CAT[catId].name} · ${tcAt(t)}`, undo);
     return m;
   }
@@ -397,6 +409,10 @@
   function renderList() {
     const n = cur.markers.length;
     countEl.textContent = n;
+    const nd = cur.markers.filter((m) => m.done).length;
+    const dc = $('#done-count');
+    dc.hidden = nd === 0;
+    dc.textContent = `${nd} de ${n} hechas`;
     $('#show-list-text').textContent = `${n} ${n === 1 ? 'marker' : 'markers'} · Mostrar`;
     emptyEl.hidden = n > 0;
     listEl.hidden = n === 0;
@@ -412,12 +428,19 @@
       main.setAttribute('aria-label', `Ir a ${CAT[m.cat].name} ${tcAt(m.t)}`);
       const body = el('span', 'mk-body');
       const top = el('span', 'mk-top');
-      top.append(el('span', 'mk-tc', tcAt(m.t)), el('span', 'mk-cat', CAT[m.cat].name));
+      top.append(el('span', 'dot'), el('span', 'mk-tc', tcAt(m.t)), el('span', 'mk-cat', CAT[m.cat].name));
       const note = el('span', 'mk-note' + (m.note ? '' : ' empty-note'), m.note || 'Sin nota');
       body.append(top, note);
       if (showBy && m.by) body.append(el('span', 'mk-by', m.by));
       if (m.dict) body.append(el('span', 'mk-dict', 'Dictado · revisá el texto'));
-      main.append(el('span', 'dot'), body);
+      const still = el('span', 'mk-still');
+      const im = el('img');
+      im.alt = '';
+      const st = stillOf(m);
+      if (st) im.src = st;
+      still.append(im);
+      main.append(still, body);
+      if (m.done) row.classList.add('done');
       main.addEventListener('click', () => selectMarker(m.id, true));
       main.addEventListener('dblclick', () => { selectMarker(m.id, true); focusNote(); });
       const del = el('button', 'mk-del');
@@ -425,7 +448,15 @@
       del.setAttribute('aria-label', `Borrar marker ${tcAt(m.t)}`);
       del.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
       del.addEventListener('click', () => deleteMarker(m.id));
-      row.append(main, del);
+      const done = el('button', 'mk-done');
+      done.type = 'button';
+      done.setAttribute('role', 'checkbox');
+      done.setAttribute('aria-checked', String(!!m.done));
+      done.setAttribute('aria-label', `Hecho: ${CAT[m.cat].name} ${tcAt(m.t)}`);
+      done.title = m.done ? 'Hecho' : 'Marcar como hecho';
+      done.innerHTML = '<span class="ring"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>';
+      done.addEventListener('click', () => toggleDone(m.id));
+      row.append(main, done, del);
       listEl.append(row);
     });
   }
@@ -451,8 +482,19 @@
       b.style.left = `${(m.t / dur) * 100}%`;
       b.style.setProperty('--c', catVar(m.cat));
       b.setAttribute('aria-label', `${CAT[m.cat].name} ${tcAt(m.t)}${m.note ? ': ' + m.note : ''}`);
-      b.title = `${tcAt(m.t)} · ${CAT[m.cat].name}${m.note ? ' — ' + m.note : ''}`;
-      b.addEventListener('click', (e) => { e.stopPropagation(); selectMarker(m.id, true); });
+      if (m.done) b.classList.add('done');
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectMarker(m.id, true);
+        if (matchMedia('(hover: none)').matches) showTip(m, b, 2500);
+      });
+      if (!matchMedia('(hover: none)').matches) {
+        // En pantallas táctiles el globito se abre al tocar (arriba), no al pasar por encima
+        b.addEventListener('mouseenter', () => showTip(m, b));
+        b.addEventListener('mouseleave', hideTip);
+        b.addEventListener('focus', () => showTip(m, b));
+        b.addEventListener('blur', hideTip);
+      }
       ticks.append(b);
     });
   }
@@ -553,6 +595,16 @@
   video.addEventListener('play', () => { if (fpsDetectArmed) detectFps(); });
   video.addEventListener('error', () => {
     if (!cur) return;
+    if (video.crossOrigin && cur.source === 'drive' && !cur.corsRetried) {
+      // Este navegador no aceptó el modo que permite sacar stills directo: seguimos en modo normal
+      cur.corsRetried = true;
+      const t = video.currentTime;
+      video.removeAttribute('crossorigin');
+      video.src = cur.src;
+      video.load();
+      if (t) video.addEventListener('loadedmetadata', () => { video.currentTime = t; }, { once: true });
+      return;
+    }
     const code = video.error && video.error.code;
     let msg = 'No se pudo reproducir el video.';
     if (code === 4) msg = cur.source === 'drive'
@@ -845,7 +897,7 @@
       if (next && start(next) - frame > s) end = Math.min(end, start(next) - frame);
       if (end - s < 0.2) end = s + 0.2;
       const note = (m.note || '').replace(/\s+/g, ' ').trim();
-      const text = `[${CAT[m.cat].name}]${note ? ' ' + note : ''}${showBy && m.by ? ` (${m.by})` : ''}`;
+      const text = `[${CAT[m.cat].name}${m.done ? ' · hecho' : ''}]${note ? ' ' + note : ''}${showBy && m.by ? ` (${m.by})` : ''}`;
       return `${i + 1}\r\n${srtTime(s + off)} --> ${srtTime(end + off)}\r\n${text}\r\n`;
     }).join('\r\n');
   }
@@ -1046,7 +1098,9 @@
       v: 1, d: cur.driveId || null, n: cur.name, f: cur.fps, s: cur.tcStart, w: me, a: Date.now(),
       m: [...cur.markers].sort((a, b) => a.t - b.t).map((m) => {
         const row = [frameOf(m.t), CATS.findIndex((c) => c.id === m.cat), (m.note || '').trim()];
-        if (m.by && m.by !== me) row.push(m.by);
+        const by = m.by && m.by !== me ? m.by : 0;
+        if (by || m.done) row.push(by);
+        if (m.done) row.push(1);
         return row;
       })
     };
@@ -1068,7 +1122,7 @@
     if (!p || p.v !== 1 || !Array.isArray(p.m)) throw new Error('formato');
     const fps = FPS_LIST.includes(Number(p.f)) ? Number(p.f) : 24;
     const markers = p.m.slice(0, 2000).filter((r) => Array.isArray(r) && Number.isInteger(r[0]) && r[0] >= 0 && CATS[r[1]])
-      .map((r) => ({ frame: r[0], cat: CATS[r[1]].id, note: txt(r[2], 2000), by: txt(r[3], 60) || txt(p.w, 60) }));
+      .map((r) => ({ frame: r[0], cat: CATS[r[1]].id, note: txt(r[2], 2000), by: txt(r[3], 60) || txt(p.w, 60), done: r[4] === 1 }));
     return {
       driveId: typeof p.d === 'string' && /^[\w-]{20,}$/.test(p.d) ? p.d : null,
       name: txt(p.n, 300) || 'video', fps, tcStart: parseTc(p.s, fps) != null ? p.s : '00:00:00:00',
@@ -1111,20 +1165,23 @@
       cur.fps = data.fps; cur.fpsManual = true;
       cur.tcStart = data.tcStart; cur.tcStartFrames = parseTc(data.tcStart, data.fps) || 0;
     }
-    let added = 0;
+    let added = 0, doneNow = 0;
     const half = 0.5 / data.fps;
     data.markers.forEach((x) => {
       const t = (x.frame + 0.5) / data.fps;
-      const dup = cur.markers.some((m) => Math.abs(m.t - t) < half + 1e-4 && m.cat === x.cat && (m.note || '') === x.note);
-      if (dup) return;
-      cur.markers.push({ id: uid(), t, cat: x.cat, note: x.note, by: x.by || undefined, rx: true, created: Date.now() });
+      const dup = cur.markers.find((m) => Math.abs(m.t - t) < half + 1e-4 && m.cat === x.cat && (m.note || '').trim() === x.note.trim());
+      if (dup) {
+        if (x.done && !dup.done) { dup.done = true; doneNow++; }
+        return;
+      }
+      cur.markers.push({ id: uid(), t, cat: x.cat, note: x.note, by: x.by || undefined, rx: true, done: x.done || undefined, created: Date.now() });
       added++;
     });
     sortMarkers();
     persistNow();
     fillSettings();
     renderAll();
-    lastImport = { who: data.who, total: data.markers.length, added, at: data.at, name: data.name };
+    lastImport = { who: data.who, total: data.markers.length, added, doneNow, doneTotal: data.markers.filter((x) => x.done).length, at: data.at, name: data.name };
     showReceived();
     history.replaceState(null, '', location.pathname + location.search);
   }
@@ -1134,7 +1191,8 @@
     $('#received-title').textContent = `Notas de ${r.who || 'alguien'} · ${r.total} ${r.total === 1 ? 'marker' : 'markers'}`;
     const when = r.at ? ` · enviadas el ${fmtDate(new Date(r.at))}` : '';
     const nameNote = cur && r.name && r.name !== cur.name ? ` · ojo: las notas eran para «${r.name}»` : '';
-    $('#received-sub').textContent = (r.added === 0 ? 'Ya las tenías todas' : r.added < r.total ? `${r.added} nuevas, el resto ya las tenías` : 'Ya están en la línea de tiempo') + when + nameNote;
+    const doneTxt = r.doneTotal ? ` · ${r.doneTotal} ${r.doneTotal === 1 ? 'marcada' : 'marcadas'} como hecha${r.doneTotal === 1 ? '' : 's'}` : '';
+    $('#received-sub').textContent = (r.added === 0 ? 'Ya las tenías todas' : r.added < r.total ? `${r.added} nuevas, el resto ya las tenías` : 'Ya están en la línea de tiempo') + doneTxt + when + nameNote;
     $('#received').hidden = false;
   }
   $('#received-close').addEventListener('click', () => { $('#received').hidden = true; });
@@ -1148,101 +1206,262 @@
 
   // ================= REPORTE IMPRIMIBLE =================
   const reportEl = $('#report');
-  let reportToken = 0;
-  async function openReport() {
+  function reportStatus() {
+    const st = $('#report-status');
+    if (reportEl.hidden) { st.textContent = ''; return; }
+    const missing = cur ? cur.markers.filter((m) => !stillOf(m)).length : 0;
+    st.textContent = missing && stillBusy ? `Preparando imágenes… faltan ${missing}` : '';
+  }
+  function openReport() {
     if (!needMarkers()) return;
-    const token = ++reportToken;
     const list = [...cur.markers].sort((a, b) => a.t - b.t);
     const by = authors();
     const showBy = by.length > 1;
+    const nd = list.filter((m) => m.done).length;
     const meta = $('#rp-meta');
     meta.replaceChildren();
     const rows = [['Video', cur.name], ['Revisó', by.join(', ') || '—'], ['Fecha', fmtDate(new Date())],
-      ['Formato', `${fpsLabel(cur.fps)} fps · TC de inicio ${cur.tcStart}`], ['Notas', String(list.length)]];
+      ['Formato', `${fpsLabel(cur.fps)} fps · TC de inicio ${cur.tcStart}`], ['Notas', nd ? `${list.length} · ${nd} hechas` : String(list.length)]];
     rows.forEach(([k, v]) => meta.append(el('dt', null, k), el('dd', null, v)));
     const body = $('#rp-body');
     body.replaceChildren();
-    const imgs = [];
+    let anyStill = false;
     list.forEach((m) => {
       const tr = el('tr');
+      if (m.done) tr.classList.add('rp-done');
       const tdImg = el('td', 'rp-img');
       const img = el('img');
       img.alt = '';
+      img.dataset.id = m.id;
+      const st = stillOf(m);
+      if (st) { img.src = st; anyStill = true; } else queueStill(m);
       tdImg.append(img);
-      imgs.push([m, img]);
       const cat = el('span', 'rp-cat');
       const dot = el('span', 'dot');
       dot.style.setProperty('--rc', getComputedStyle(document.documentElement).getPropertyValue(`--c-${m.cat}`).trim());
       cat.append(dot, el('span', null, CAT[m.cat].name));
       const note = el('td', 'rp-note', (m.note || '').trim() || 'Sin nota');
       if (showBy && m.by) note.append(el('span', 'rp-by', m.by));
+      if (m.done) note.append(el('span', 'rp-status', '✓ Hecho'));
       const tdCat = el('td'); tdCat.append(cat);
       tr.append(tdImg, el('td', 'rp-tc', tcAt(m.t)), tdCat, note);
       body.append(tr);
     });
     const counts = CATS.map((c) => [c.name, list.filter((m) => m.cat === c.id).length]).filter((x) => x[1]);
-    $('#rp-foot').textContent = 'Resumen: ' + counts.map(([n, k]) => `${k} ${n}`).join(' · ');
-    reportEl.classList.add('no-thumbs');
+    $('#rp-foot').textContent = 'Resumen: ' + counts.map(([n, k]) => `${k} ${n}`).join(' · ') + (nd ? ` — ${nd} de ${list.length} hechas` : '');
+    reportEl.classList.toggle('no-thumbs', !anyStill);
     reportEl.hidden = false;
     reportEl.scrollTop = 0;
-    await makeThumbs(imgs, token);
+    reportStatus();
   }
-  // Miniaturas: funcionan con videos locales; con Drive el navegador suele impedir copiar el cuadro
-  async function makeThumbs(imgs, token) {
-    const status = $('#report-status');
-    if (!imgs.length || imgs.length > 120) { status.textContent = ''; return; }
-    // Las miniaturas salen de una copia oculta del video: no mueve el que estás mirando.
-    // Para Drive se carga en modo "anonymous", que es lo que permite copiar el cuadro.
-    const src = video.currentSrc || video.src;
-    const cap = document.createElement('video');
-    cap.muted = true;
-    cap.playsInline = true;
-    cap.preload = 'auto';
-    if (cur && cur.source === 'drive') cap.crossOrigin = 'anonymous';
-    cap.src = src;
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    const once = (ev, ms) => new Promise((res) => {
-      let t = null;
-      const done = (ok) => { cap.removeEventListener(ev, onEv); cap.removeEventListener('error', onErr); clearTimeout(t); res(ok); };
-      const onEv = () => done(true), onErr = () => done(false);
-      cap.addEventListener(ev, onEv);
-      cap.addEventListener('error', onErr);
-      t = setTimeout(() => done(false), ms);
-    });
-    let ok = 0;
-    try {
-      status.textContent = 'Preparando miniaturas…';
-      if (cap.readyState < 2 && !(await once('loadeddata', 20000))) throw new Error('no carga');
-      for (let i = 0; i < imgs.length; i++) {
-        if (token !== reportToken || reportEl.hidden) break;
-        status.textContent = `Preparando miniaturas ${i + 1}/${imgs.length}…`;
-        const [m, img] = imgs[i];
-        const seeked = once('seeked', 8000);
-        cap.currentTime = m.t;
-        await seeked;
-        const w = 320, h = Math.round(w * (cap.videoHeight || 9) / (cap.videoWidth || 16));
-        canvas.width = w; canvas.height = h;
-        ctx.drawImage(cap, 0, 0, w, h);
-        img.src = canvas.toDataURL('image/jpeg', 0.78);
-        ok++;
-        if (ok === 1) reportEl.classList.remove('no-thumbs');
-      }
-    } catch (e) {
-      if (!ok) reportEl.classList.add('no-thumbs');
-    } finally {
-      status.textContent = '';
-      cap.removeAttribute('src');
-      cap.load();
-    }
-  }
-  function closeReport() { reportEl.hidden = true; reportToken++; }
+  function closeReport() { reportEl.hidden = true; }
   $('#report-close').addEventListener('click', closeReport);
   $('#report-print').addEventListener('click', () => window.print());
+
+  // ================= STILLS =================
+  // Una foto chica de cada marker, guardada en el navegador (IndexedDB).
+  const stills = new Map();
+  let idbPromise = null;
+  function idb() {
+    if (idbPromise) return idbPromise;
+    idbPromise = new Promise((res) => {
+      try {
+        const r = indexedDB.open('review', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('stills');
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => res(null);
+      } catch (e) { res(null); }
+    });
+    return idbPromise;
+  }
+  async function idbGet(k) {
+    const db = await idb();
+    if (!db) return null;
+    return new Promise((res) => {
+      try {
+        const q = db.transaction('stills').objectStore('stills').get(k);
+        q.onsuccess = () => res(q.result || null);
+        q.onerror = () => res(null);
+      } catch (e) { res(null); }
+    });
+  }
+  async function idbPut(k, v) {
+    const db = await idb();
+    if (!db) return;
+    try { db.transaction('stills', 'readwrite').objectStore('stills').put(v, k); } catch (e) { /* sin espacio: queda en memoria */ }
+  }
+  const stillKey = (m, key) => `${key || cur.key}|${m.id}`;
+  const stillOf = (m) => (cur ? stills.get(stillKey(m)) || null : null);
+  function grab(src) {
+    const w = 320, h = Math.round(w * (src.videoHeight || 9) / (src.videoWidth || 16));
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    c.getContext('2d').drawImage(src, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.76); // falla si el navegador no deja copiar el cuadro
+  }
+  function setStill(m, url, key) {
+    stills.set(key, url);
+    idbPut(key, url);
+    if (cur && key === stillKey(m)) updateStillUI(m);
+  }
+  function updateStillUI(m) {
+    const url = stillOf(m);
+    if (!url) return;
+    const row = listEl.querySelector(`.mk[data-id="${m.id}"] .mk-still img`);
+    if (row) row.src = url;
+    const rp = $('#rp-body').querySelector(`img[data-id="${m.id}"]`);
+    if (rp) { rp.src = url; reportEl.classList.remove('no-thumbs'); }
+    if (tipFor === m.id) fillTip(m);
+  }
+  function captureNow(m) {
+    // Con el video en pausa (o sin compensación) el cuadro en pantalla es el del marker
+    const comp = !video.paused && Number(cur.comp) > 0;
+    if (!comp && video.readyState >= 2) {
+      try { setStill(m, grab(video), stillKey(m)); return; } catch (e) { /* se saca de la copia oculta */ }
+    }
+    queueStill(m);
+  }
+  async function loadStills() {
+    if (!cur) return;
+    const key = cur.key;
+    for (const m of cur.markers) {
+      const k = stillKey(m, key);
+      if (stills.has(k)) continue;
+      const v = await idbGet(k);
+      if (!cur || cur.key !== key) return;
+      if (v) { stills.set(k, v); updateStillUI(m); }
+    }
+    cur.markers.forEach((m) => { if (!stillOf(m)) queueStill(m); });
+  }
+
+  // Copia oculta del video para sacar stills sin mover el que estás mirando
+  let helper = null, helperKey = null, stillQueue = [], stillBusy = false;
+  function waitEv(elx, ev, ms) {
+    return new Promise((res) => {
+      let t = null;
+      const done = (ok) => { elx.removeEventListener(ev, onEv); elx.removeEventListener('error', onErr); clearTimeout(t); res(ok); };
+      const onEv = () => done(true), onErr = () => done(false);
+      elx.addEventListener(ev, onEv);
+      elx.addEventListener('error', onErr);
+      t = setTimeout(() => done(false), ms);
+    });
+  }
+  function dropHelper() {
+    if (helper) { helper.removeAttribute('src'); helper.load(); }
+    helper = null; helperKey = null;
+  }
+  async function getHelper() {
+    if (helper && helperKey === cur.key) return helper;
+    dropHelper();
+    const h = document.createElement('video');
+    h.muted = true; h.playsInline = true; h.preload = 'auto';
+    if (cur.source === 'drive') h.crossOrigin = 'anonymous';
+    h.src = cur.src;
+    helper = h; helperKey = cur.key;
+    if (h.readyState < 2 && !(await waitEv(h, 'loadeddata', 20000))) { dropHelper(); return null; }
+    return h;
+  }
+  function queueStill(m) {
+    if (!stillQueue.includes(m.id)) stillQueue.push(m.id);
+    runStillQueue();
+  }
+  async function runStillQueue() {
+    if (stillBusy) return;
+    stillBusy = true;
+    try {
+      while (cur && stillQueue.length) {
+        const m = getMarker(stillQueue[0]);
+        if (!m || stillOf(m)) { stillQueue.shift(); continue; }
+        const key = stillKey(m);
+        const h = await getHelper();
+        if (!h || !cur || cur.key !== helperKey) { stillQueue = []; break; }
+        const seeked = waitEv(h, 'seeked', 8000);
+        h.currentTime = m.t;
+        await seeked;
+        stillQueue.shift();
+        try { setStill(m, grab(h), key); } catch (e) { stillQueue = []; break; }
+      }
+    } finally {
+      stillBusy = false;
+      reportStatus();
+    }
+  }
+
+  // ---------- Globito sobre la línea de tiempo ----------
+  const tip = $('#tip');
+  let tipFor = null, tipTimer = null;
+  function fillTip(m) {
+    const url = stillOf(m);
+    const img = $('#tip-img');
+    if (url) { img.src = url; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
+    $('#tip-wait').hidden = !!url;
+    $('#tip-dot').style.setProperty('--c', catVar(m.cat));
+    $('#tip-tc').textContent = tcAt(m.t);
+    $('#tip-cat').textContent = CAT[m.cat].name;
+    $('#tip-done').hidden = !m.done;
+    $('#tip-note').textContent = (m.note || '').trim() || 'Sin nota';
+  }
+  function showTip(m, tickEl, ms) {
+    tipFor = m.id;
+    fillTip(m);
+    if (!stillOf(m)) queueStill(m);
+    tip.hidden = false;
+    const tw = tip.offsetWidth, W = timeline.clientWidth;
+    const x = tickEl.offsetLeft + tickEl.offsetWidth / 2;
+    tip.style.left = `${Math.max(tw / 2, Math.min(W - tw / 2, x))}px`;
+    clearTimeout(tipTimer);
+    if (ms) tipTimer = setTimeout(hideTip, ms);
+  }
+  function hideTip() { tip.hidden = true; tipFor = null; clearTimeout(tipTimer); }
+
+  // ================= HECHO =================
+  function toggleDone(id) {
+    const m = getMarker(id);
+    if (!m) return;
+    snapshot();
+    m.done = !m.done;
+    persist();
+    renderAll();
+    if (tipFor === m.id) fillTip(m);
+    toast(m.done ? `Hecho · ${tcAt(m.t)}` : `Pendiente otra vez · ${tcAt(m.t)}`, undo);
+  }
+
+  // ================= BIENVENIDA =================
+  const welcomeEl = $('#welcome'), welcomeName = $('#welcome-name');
+  function openWelcome() {
+    welcomeName.value = myName();
+    welcomeName.closest('.who').classList.remove('need');
+    welcomeEl.hidden = false;
+    setTimeout(() => (myName() ? $('#welcome-go') : welcomeName).focus(), 50);
+  }
+  function maybeWelcome() {
+    if (!myName() || !store.prefs.guideSeen) openWelcome();
+  }
+  $('#welcome-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = welcomeName.value.trim();
+    if (!name) {
+      welcomeName.closest('.who').classList.add('need');
+      welcomeName.focus();
+      return;
+    }
+    store.prefs.who = name;
+    store.prefs.guideSeen = true;
+    saveStore();
+    welcomeEl.hidden = true;
+    stampAuthor();
+  });
+  welcomeName.addEventListener('input', () => welcomeName.closest('.who').classList.remove('need'));
+  $('#guide-btn').addEventListener('click', () => {
+    settings.hidden = true;
+    settingsBtn.setAttribute('aria-expanded', 'false');
+    openWelcome();
+  });
 
   // ================= TECLADO =================
   document.addEventListener('keydown', (e) => {
     if (review.hidden || !cur) return;
+    if (!welcomeEl.hidden) return;
     if (!sendEl.hidden || !reportEl.hidden) {
       if (e.key === 'Escape') { closeSend(); closeReport(); }
       return;
@@ -1273,6 +1492,7 @@
         e.preventDefault(); focusNote(); break;
       case 'r': case 'R': e.preventDefault(); toggleDictation(); break;
       case 'h': case 'H': toggleList(); break;
+      case 'd': case 'D': if (selectedId) toggleDone(selectedId); break;
       case 'Backspace': case 'Delete':
         if (selectedId) { e.preventDefault(); deleteMarker(selectedId); } break;
       case 'Escape':

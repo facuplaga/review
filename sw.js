@@ -1,7 +1,7 @@
 // Service worker: permite instalar la app y abrirla sin conexión.
 // Siempre pide la versión nueva al servidor (sin usar la copia guardada del navegador),
 // así los cambios que subís a GitHub se ven al recargar.
-const CACHE = 'review-v3';
+const CACHE = 'review-v4';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'
