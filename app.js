@@ -608,7 +608,7 @@
     const code = video.error && video.error.code;
     let msg = 'No se pudo reproducir el video.';
     if (code === 4) msg = cur.source === 'drive'
-      ? 'No se pudo reproducir este video desde Drive. Si es muy pesado o está en un formato como ProRes, probá con una versión H.264 (MP4).'
+      ? 'No se pudo reproducir este video desde Drive. Si ya había funcionado, puede que Google esté limitando las reproducciones por un rato: esperá unos minutos y recargá. Si nunca funcionó, revisá que sea un MP4 (H.264) y no un formato como ProRes.'
       : 'Este navegador no puede reproducir este formato. Probá exportarlo en H.264 (MP4); ProRes y algunos .mov no funcionan en todos los navegadores.';
     else if (code === 2) msg = 'Se cortó la conexión mientras cargaba el video.';
     playerMsg.textContent = msg;
@@ -1380,6 +1380,8 @@
         await seeked;
         stillQueue.shift();
         try { setStill(m, grab(h), key); } catch (e) { stillQueue = []; break; }
+        // Pausa entre foto y foto: muchos pedidos seguidos hacen que Google frene el video un rato
+        if (stillQueue.length) await new Promise((r) => setTimeout(r, 700));
       }
     } finally {
       stillBusy = false;
