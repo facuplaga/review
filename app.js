@@ -1185,41 +1185,55 @@
     reportEl.classList.add('no-thumbs');
     reportEl.hidden = false;
     reportEl.scrollTop = 0;
-    video.pause();
     await makeThumbs(imgs, token);
   }
   // Miniaturas: funcionan con videos locales; con Drive el navegador suele impedir copiar el cuadro
   async function makeThumbs(imgs, token) {
     const status = $('#report-status');
     if (!imgs.length || imgs.length > 120) { status.textContent = ''; return; }
-    const back = video.currentTime;
+    // Las miniaturas salen de una copia oculta del video: no mueve el que estás mirando.
+    // Para Drive se carga en modo "anonymous", que es lo que permite copiar el cuadro.
+    const src = video.currentSrc || video.src;
+    const cap = document.createElement('video');
+    cap.muted = true;
+    cap.playsInline = true;
+    cap.preload = 'auto';
+    if (cur && cur.source === 'drive') cap.crossOrigin = 'anonymous';
+    cap.src = src;
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
-    const seek = (t) => new Promise((res) => {
-      const done = () => { video.removeEventListener('seeked', done); res(); };
-      video.addEventListener('seeked', done);
-      video.currentTime = t;
-      setTimeout(done, 3000);
+    const once = (ev, ms) => new Promise((res) => {
+      let t = null;
+      const done = (ok) => { cap.removeEventListener(ev, onEv); cap.removeEventListener('error', onErr); clearTimeout(t); res(ok); };
+      const onEv = () => done(true), onErr = () => done(false);
+      cap.addEventListener(ev, onEv);
+      cap.addEventListener('error', onErr);
+      t = setTimeout(() => done(false), ms);
     });
     let ok = 0;
     try {
+      status.textContent = 'Preparando miniaturas…';
+      if (cap.readyState < 2 && !(await once('loadeddata', 20000))) throw new Error('no carga');
       for (let i = 0; i < imgs.length; i++) {
         if (token !== reportToken || reportEl.hidden) break;
         status.textContent = `Preparando miniaturas ${i + 1}/${imgs.length}…`;
         const [m, img] = imgs[i];
-        await seek(m.t);
-        const w = 320, h = Math.round(w * (video.videoHeight || 9) / (video.videoWidth || 16));
+        const seeked = once('seeked', 8000);
+        cap.currentTime = m.t;
+        await seeked;
+        const w = 320, h = Math.round(w * (cap.videoHeight || 9) / (cap.videoWidth || 16));
         canvas.width = w; canvas.height = h;
-        ctx.drawImage(video, 0, 0, w, h);
+        ctx.drawImage(cap, 0, 0, w, h);
         img.src = canvas.toDataURL('image/jpeg', 0.78);
         ok++;
         if (ok === 1) reportEl.classList.remove('no-thumbs');
       }
     } catch (e) {
-      reportEl.classList.add('no-thumbs');
+      if (!ok) reportEl.classList.add('no-thumbs');
     } finally {
       status.textContent = '';
-      try { video.currentTime = back; } catch (e) {}
+      cap.removeAttribute('src');
+      cap.load();
     }
   }
   function closeReport() { reportEl.hidden = true; reportToken++; }
